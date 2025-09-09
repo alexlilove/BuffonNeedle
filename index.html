@@ -1,0 +1,288 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Игла Бюффона — интерактивная симуляция</title>
+  <style>
+    :root{
+      --bg:#0b1020; --panel:#141a33; --ink:#e8ecff; --muted:#98a2ff55; --accent:#7aa2ff; --good:#39d353; --bad:#ff6b6b;
+    }
+    *{box-sizing:border-box}
+    body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui, -apple-system, Segoe UI, Roboto, Inter, Arial}
+    header{position:sticky;top:0;z-index:10;background:linear-gradient(180deg, rgba(20,26,51,.95), rgba(20,26,51,.85));backdrop-filter:saturate(1.2) blur(8px);border-bottom:1px solid #1e2650}
+    .wrap{max-width:1100px;margin:0 auto;padding:12px 16px;display:grid;gap:10px;grid-template-columns:1fr auto}
+    h1{margin:0;font-weight:800;letter-spacing:.2px}
+    .controls{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+    .ctrl{background:var(--panel);border:1px solid #232a59;border-radius:14px;padding:8px 10px;display:flex;align-items:center;gap:8px}
+    .ctrl input[type="number"]{background:transparent;color:var(--ink);border:none;outline:none;width:88px;font:inherit}
+    .ctrl small{opacity:.8}
+    button{cursor:pointer;background:var(--accent);color:#08122b;border:none;border-radius:14px;padding:10px 14px;font-weight:700}
+    button.secondary{background:#222a59;color:#e8ecff;border:1px solid #3942a0}
+    #startBtn{box-shadow:0 6px 18px #7aa2ff44}
+    #restartBtn{position:fixed;right:12px;top:12px;z-index:20;background:#1c234d;border:1px solid #2a3476;border-radius:12px;padding:8px 12px;font-size:18px}
+    #restartBtn:hover{transform:translateY(-1px)}
+    #entropyBoard{position:fixed;top:0;left:0;width:100%;height:100%;background:#000c;z-index:100;display:none;align-items:center;justify-content:center;flex-direction:column;color:white;font-size:20px}
+    #entropyCanvas{background:#111;border:2px dashed #7aa2ff;border-radius:8px;width:90%;height:80%;touch-action:none}
+    main{max-width:1100px;margin:10px auto 24px;padding:0 16px;display:grid;gap:12px}
+    .board{position:relative;background:#0d1330;border:1px solid #1f2758;border-radius:16px;overflow:hidden}
+    canvas{display:block;width:100%;height:60vh;min-height:320px}
+    .status{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between}
+    .pill{background:#131943;border:1px solid #27308a;padding:8px 12px;border-radius:999px}
+    .stat{display:flex;gap:8px;align-items:center}
+    .stat b{font-weight:800}
+    .warn{color:var(--bad)}
+    .ok{color:var(--good)}
+    .muted{opacity:.75}
+    a.inline{color:var(--accent);text-decoration:none}
+    #resetEntropy{margin-left:6px;cursor:pointer;border: none;padding:6px 10px;font-size:14px;display:none}
+  </style>
+</head>
+<body>
+  <button id="restartBtn" title="Рестарт">🔄</button>
+  <header>
+    <div class="wrap">
+      <h1>Игла Бюффона</h1>
+      <div class="controls">
+        <label class="ctrl"><small>n</small><input id="nInput" type="number" min="1" max="100000" step="1" value="100" /></label>
+        <label class="ctrl"><small>r</small><input id="rInput" type="number" min="0.01" step="0.01" value="4" /></label>
+        <label class="ctrl"><small>L</small><input id="lInput" type="number" min="0.01" step="0.01" value="3" /></label>
+        <label class="ctrl"><small>k</small><input id="kInput" type="number" min="2" step="1" value="10" /></label>
+        <div class="ctrl">
+          <button id="entropyBtn">Выбрать случайность</button>
+          <button id="resetEntropy">❌</button>
+        </div>
+        <button id="startBtn">Старт</button>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <div class="board">
+      <canvas id="cnv"></canvas>
+    </div>
+    <div class="status">
+      <div class="pill stat"><span class="muted">Пересечений m:</span> <b id="mOut">—</b></div>
+      <div class="pill stat"><span class="muted">Оценка π:</span> <b id="piOut">—</b></div>
+      <div class="pill stat"><span class="muted">Формула:</span> <code id="formulaOut">π ≈ 2 L n / (r m)</code></div>
+      <div class="pill stat"><span class="muted">Статус:</span> <b id="statusOut">Готово</b></div>
+    </div>
+  </main>
+
+  <div id="entropyBoard">
+    <p id="entropyMsg">Коснитесь экрана и водите пальцем 15 секунд для генерации случайности…</p>
+    <canvas id="entropyCanvas"></canvas>
+  </div>
+
+  <script>
+  const cnv = document.getElementById('cnv');
+  const ctx = cnv.getContext('2d');
+  const dpr = Math.max(1, window.devicePixelRatio || 1);
+  const nInput = document.getElementById('nInput');
+  const rInput = document.getElementById('rInput');
+  const lInput = document.getElementById('lInput');
+  const kInput = document.getElementById('kInput');
+  const startBtn = document.getElementById('startBtn');
+  const restartBtn = document.getElementById('restartBtn');
+  const entropyBtn = document.getElementById('entropyBtn');
+  const resetEntropy = document.getElementById('resetEntropy');
+  const entropyBoard = document.getElementById('entropyBoard');
+  const entropyCanvas = document.getElementById('entropyCanvas');
+  const entropyMsg = document.getElementById('entropyMsg');
+  const mOut = document.getElementById('mOut');
+  const piOut = document.getElementById('piOut');
+  const statusOut = document.getElementById('statusOut');
+  const formulaOut = document.getElementById('formulaOut');
+
+  let W=0,H=0,ppu=12; // px per unit, вычисляется автоматически (без ручного масштабирования)
+  let needles=[],lines=[],running=false;
+  let entropyData=[],customRandom=null;
+
+  function resizeCanvas(){
+    const rect=cnv.getBoundingClientRect();
+    W=Math.max(300,Math.floor(rect.width));
+    H=Math.max(300,Math.floor(rect.height));
+    cnv.width=Math.floor(W*dpr);
+    cnv.height=Math.floor(H*dpr);
+    cnv.style.width=W+'px';
+    cnv.style.height=H+'px';
+    ctx.setTransform(dpr,0,0,dpr,0,0);
+    autoScaleAndLines();
+    drawStatic();
+  }
+  window.addEventListener('resize',resizeCanvas);
+
+  function autoScaleAndLines(){
+    const r=+rInput.value||4;
+    const k=Math.floor(+kInput.value||10);
+    // Подберём ppu так, чтобы влезли: верхний отступ r, k линий на шаг r и нижний отступ r
+    const totalUnits = (k-1)  * r;
+    // чуть уменьшим для внутренних отступов
+    ppu = Math.max(4, Math.floor((H - 24) / totalUnits));
+    genLines(r,k);
+  }
+
+  function genLines(r,k){
+    lines=[];
+    const step=r*ppu;
+    const top=step; // сверху оставляем отступ r
+    for(let i=0;i<k;i++) lines.push(top + i*step);
+  }
+
+  function drawStatic(){
+    ctx.clearRect(0,0,W,H);
+    ctx.fillStyle='#0d1330';
+    ctx.fillRect(0,0,W,H);
+    ctx.lineWidth=1;
+    for(const y of lines){
+      ctx.strokeStyle='rgba(122,162,255,0.55)';
+      ctx.beginPath();
+      ctx.moveTo(0,y);
+      ctx.lineTo(W,y);
+      ctx.stroke();
+    }
+    for(const nd of needles) drawNeedle(nd, nd.landed ? 1 : 0, nd.landed);
+  }
+
+  function drawNeedle(nd,t,landed){
+    const cy=nd.startY*(1-t)+nd.y*t;
+    const cx=nd.x;
+    const half=(nd.L*ppu)/2;
+    const dx=Math.cos(nd.theta)*half;
+    const dy=Math.sin(nd.theta)*half;
+    const x1=cx-dx,y1=cy-dy;const x2=cx+dx,y2=cy+dy;
+    ctx.lineWidth=1; // тоньше иглы
+    ctx.strokeStyle=(landed && nd.hit)?'#39d353':'#e8ecff';
+    ctx.beginPath();
+    ctx.moveTo(x1,y1);
+    ctx.lineTo(x2,y2);
+    ctx.stroke();
+  }
+
+  function rand(min,max){
+    const r=customRandom?customRandom():Math.random();
+    return r*(max-min)+min;
+  }
+
+  function estimatePi(n,r,L,m){ if(m<=0) return null; return (2*L*n)/(r*m) }
+
+  function setStatus(msg,cls){ statusOut.textContent=msg; statusOut.className=cls||'' }
+
+  function validateInputs(){
+    const n=Math.max(1,Math.floor(+nInput.value||0));
+    const r=+rInput.value; const L=+lInput.value; const k=Math.max(2, Math.floor(+kInput.value||10));
+    if(!(r>L)){ setStatus('Требуется r > L','warn'); return null }
+    if(!(r>0&&L>0)){ setStatus('r и L должны быть положительными','warn'); return null }
+    return {n,r,L,k};
+  }
+
+  function prepareExperiment(n,r,L,k){
+    autoScaleAndLines(); // актуализируем ppu и линии под текущие r,k
+    const margin=Math.max(8,(L*ppu)/2+6);
+    needles=[]; let m=0;
+    for(let i=0;i<n;i++){
+      const theta=rand(0,Math.PI);
+      const x=rand(margin,W-margin);
+      const y=rand(margin,H-margin);
+      // расстояние в единицах до ближайшей из K линий
+      const yUnits=y/ppu;
+      let dUnits=Infinity;
+      for(const yLine of lines){ dUnits = Math.min(dUnits, Math.abs(y - yLine)/ppu); }
+      const hit=(L/2)*Math.sin(theta) >= dUnits - 1e-12; if(hit) m++;
+      const startY=-rand(10,H*0.4);
+      needles.push({x,y,theta,hit,startY,L,landed:false});
+    }
+    return {m};
+  }
+
+  function animateDrop(onDone){
+    running=true; const animStart=performance.now(), animDuration=1500;
+    function frame(now){
+      const t=Math.min(1,(now-animStart)/animDuration);
+      ctx.clearRect(0,0,W,H);
+      // линии
+      ctx.lineWidth=1;
+      for(const y of lines){
+        ctx.strokeStyle='rgba(122,162,255,0.55)';
+        ctx.beginPath(); ctx.moveTo(0,y); ctx.lineTo(W,y); ctx.stroke();
+      }
+      const ease=x=>1-Math.pow(1-x,3); const tt=ease(t);
+      for(const nd of needles) drawNeedle(nd, tt, false); // до приземления все белые
+      if(t<1) requestAnimationFrame(frame); else { running=false; onDone&&onDone(); }
+    }
+    requestAnimationFrame(frame);
+  }
+
+  function landNeedles(){ for(const nd of needles) nd.landed=true; drawStatic(); }
+
+  // UI
+  restartBtn.addEventListener('click',()=>{ if(running) return; needles=[]; mOut.textContent='—'; piOut.textContent='—'; setStatus('Готово'); drawStatic();});
+
+  rInput.addEventListener('input', ()=>{ if(running) return; autoScaleAndLines(); drawStatic(); });
+  kInput.addEventListener('input', ()=>{ if(running) return; autoScaleAndLines(); drawStatic(); });
+
+  startBtn.addEventListener('click',()=>{
+    if(running) return;
+    const vals=validateInputs(); if(!vals) return;
+    const {n,r,L,k}=vals;
+    mOut.textContent='…'; piOut.textContent='…'; setStatus('Бросаем иглы…');
+    const {m}=prepareExperiment(n,r,L,k);
+    drawStatic();
+    animateDrop(()=>{
+      // после падения фиксируем "приземление" и перекрашиваем
+      landNeedles();
+      const pi=estimatePi(n,r,L,m);
+      mOut.textContent=m.toString();
+      if(pi===null){ piOut.textContent='m = 0 (увеличьте n)'; setStatus('Недостаточно пересечений','warn') }
+      else{ piOut.textContent=pi.toFixed(6); setStatus('Готово','ok') }
+      formulaOut.textContent=`π ≈ 2·${L}·${n} / (${r}·${m})`;
+    });
+  });
+
+  // Опциональная энтропия пользователя
+  entropyBtn.addEventListener('click',()=>{
+    entropyBoard.style.display='flex';
+    entropyData=[];
+    const ectx=entropyCanvas.getContext('2d');
+    entropyCanvas.width=entropyCanvas.clientWidth;
+    entropyCanvas.height=entropyCanvas.clientHeight;
+    ectx.fillStyle='#111'; ectx.fillRect(0,0,entropyCanvas.width,entropyCanvas.height);
+
+    let recording=false;
+    function record(e){
+      if(!recording) return;
+      const x=(e.touches?e.touches[0].clientX:e.clientX)/window.innerWidth;
+      const y=(e.touches?e.touches[0].clientY:e.clientY)/window.innerHeight;
+      entropyData.push(((x*73856093)^(y*19349663)^(Date.now()))>>>0);
+      ectx.fillStyle='rgba(122,162,255,0.3)';
+      ectx.beginPath(); ectx.arc(x*entropyCanvas.width,y*entropyCanvas.height,2,0,2*Math.PI); ectx.fill();
+    }
+
+    function startRecording(){
+      if(recording) return; recording=true;
+      entropyMsg.textContent="Идёт сбор случайности (15 сек.)…";
+      setTimeout(()=>{
+        entropyCanvas.removeEventListener('mousemove',record);
+        entropyCanvas.removeEventListener('touchmove',record);
+        if(entropyData.length<20){ customRandom=null; alert('Недостаточно данных, используется стандартная случайность'); }
+        else{
+          let seed=entropyData.reduce((a,b)=>(a^b),0)>>>0;
+          customRandom=function(){ seed^=seed<<13; seed^=seed>>>17; seed^=seed<<5; return ((seed>>>0)/0xffffffff) };
+          entropyBtn.disabled=true; entropyBtn.style.opacity=0.5; resetEntropy.style.display='inline-block';
+        }
+        entropyBoard.style.display='none'; entropyMsg.textContent="Коснитесь экрана и водите пальцем 15 секунд для генерации случайности…"; recording=false;
+      },15000);
+    }
+
+    entropyCanvas.addEventListener('mousemove',record);
+    entropyCanvas.addEventListener('touchmove',record);
+    entropyCanvas.addEventListener('mousedown',startRecording,{once:true});
+    entropyCanvas.addEventListener('touchstart',startRecording,{once:true});
+  });
+
+  resetEntropy.addEventListener('click',()=>{ customRandom=null; entropyBtn.disabled=false; entropyBtn.style.opacity=1; resetEntropy.style.display='none'; });
+
+  (function init(){ resizeCanvas(); })();
+  </script>
+</body>
+</html>
